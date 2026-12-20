@@ -26,6 +26,9 @@ if [ -r "$REAL_HOME/.pi/agent/pi.env" ]; then
 fi
 export npm_config_ignore_scripts=true
 
+EMPTY_FILE="$(mktemp "${TMPDIR:-/tmp}/pi-safe-empty.XXXXXX")"
+trap 'rm -f "$EMPTY_FILE"' EXIT
+
 args=(
   --die-with-parent
   --ro-bind / /
@@ -56,12 +59,15 @@ done
 
 for file in ".netrc" ".git-credentials" ".pi/agent/pi.env"; do
   if [ -e "$REAL_HOME/$file" ]; then
-    args+=( --ro-bind /dev/null "$REAL_HOME/$file" )
+    args+=( --ro-bind "$EMPTY_FILE" "$REAL_HOME/$file" )
   fi
 done
 
 while IFS= read -r -d '' envfile; do
-  args+=( --ro-bind /dev/null "$envfile" )
+  args+=( --ro-bind "$EMPTY_FILE" "$envfile" )
 done < <(find "$WORKDIR" -maxdepth 4 -type f \( -name ".env" -o -name ".env.*" \) -print0 2>/dev/null)
 
-exec "$BWRAP" "${args[@]}" -- "$CMD_PATH" "$@"
+set +e
+"$BWRAP" "${args[@]}" -- "$CMD_PATH" "$@"
+status=$?
+exit "$status"
