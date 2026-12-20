@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CMD="${PI_SAFE_CMD:-pi}"
+BWRAP="${PI_SAFE_BWRAP:-bwrap}"
+
+if [ -z "${HOME:-}" ]; then
+  echo "pi-safe: HOME is not set" >&2
+  exit 2
+fi
+
+REAL_HOME="$HOME"
+WORKDIR="$(pwd -P)"
+USER_ID="$(id -u)"
+
+if ! command -v "$CMD" >/dev/null 2>&1; then
+  echo "pi-safe: command not found: $CMD" >&2
+  exit 127
+fi
+CMD_PATH="$(command -v "$CMD")"
+
+if [ -r "$REAL_HOME/.pi/agent/pi.env" ]; then
+  set -a
+  . "$REAL_HOME/.pi/agent/pi.env"
+  set +a
+fi
+export npm_config_ignore_scripts=true
+
+args=(
+  --die-with-parent
+  --ro-bind / /
+  --dev /dev
+  --proc /proc
+  --tmpfs /tmp
+  --tmpfs /dev/shm
+  --ro-bind "$REAL_HOME" "$REAL_HOME"
+  --bind "$WORKDIR" "$WORKDIR"
+)
+
+if [ -d "/run/user/$USER_ID" ]; then
+  args+=( --bind "/run/user/$USER_ID" "/run/user/$USER_ID" )
+fi
+
+for dir in ".cache" ".gradle" ".m2" ".npm" ".local/state" \
+  ".pi/agent/sessions" ".pi/agent/npm" ".pi/voice"; do
+  if [ -e "$REAL_HOME/$dir" ]; then
+    args+=( --bind "$REAL_HOME/$dir" "$REAL_HOME/$dir" )
+  fi
+done
+
+for dir in ".ssh" ".gnupg" ".aws" ".config/gh"; do
+  if [ -e "$REAL_HOME/$dir" ]; then
+    args+=( --tmpfs "$REAL_HOME/$dir" )
+  fi
+done
+
+for file in ".netrc" ".git-credentials" ".pi/agent/pi.env"; do
+  if [ -e "$REAL_HOME/$file" ]; then
+    args+=( --ro-bind /dev/null "$REAL_HOME/$file" )
+  fi
+done
+
+while IFS= read -r -d '' envfile; do
+  args+=( --ro-bind /dev/null "$envfile" )
+done < <(find "$WORKDIR" -maxdepth 4 -type f \( -name ".env" -o -name ".env.*" \) -print0 2>/dev/null)
+
+exec "$BWRAP" "${args[@]}" -- "$CMD_PATH" "$@"
